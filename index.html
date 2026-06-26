@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>マスターマインド 数字コード ゲーム</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-900 text-white min-h-screen flex items-center justify-center p-4">
+<div class="max-w-lg w-full">
+  <h1 class="text-2xl font-bold text-center mb-1">🔑 マスターマインド</h1>
+  <p class="text-gray-400 text-sm text-center mb-4">隠された数字コードを推理で解読せよ！</p>
+
+  <!-- Difficulty -->
+  <div id="setupScreen" class="bg-gray-800 rounded-xl p-6 mb-4">
+    <h2 class="font-semibold mb-4">難易度を選択</h2>
+    <div class="grid grid-cols-3 gap-3 mb-4">
+      <button class="diff-btn bg-green-700 hover:bg-green-600 rounded-lg p-4 text-center transition" data-diff="easy">
+        <div class="text-2xl">🟢</div>
+        <div class="font-bold">Easy</div>
+        <div class="text-xs text-gray-300">3桁 0〜5</div>
+      </button>
+      <button class="diff-btn bg-blue-700 hover:bg-blue-600 rounded-lg p-4 text-center transition" data-diff="normal">
+        <div class="text-2xl">🔵</div>
+        <div class="font-bold">Normal</div>
+        <div class="text-xs text-gray-300">4桁 0〜9</div>
+      </button>
+      <button class="diff-btn bg-red-700 hover:bg-red-600 rounded-lg p-4 text-center transition" data-diff="hard">
+        <div class="text-2xl">🔴</div>
+        <div class="font-bold">Hard</div>
+        <div class="text-xs text-gray-300">5桁 0〜9 重複あり</div>
+      </button>
+    </div>
+
+    <div class="bg-gray-700 rounded p-3 text-sm text-gray-300">
+      <div class="font-semibold mb-1">フィードバック:</div>
+      <div>● 正位置・正数字（完全一致）</div>
+      <div>○ 数字は正しいが位置が違う</div>
+    </div>
+  </div>
+
+  <!-- Game screen -->
+  <div id="gameScreen" class="hidden">
+    <div class="bg-gray-800 rounded-xl p-4 mb-4">
+      <div class="flex justify-between items-center mb-3">
+        <div class="text-sm text-gray-400">難易度: <span id="diffLabel" class="text-white font-bold"></span></div>
+        <div class="text-sm text-gray-400">残り手数: <span id="movesLeft" class="text-yellow-400 font-bold"></span></div>
+      </div>
+
+      <!-- History -->
+      <div id="history" class="space-y-2 mb-4 min-h-8 max-h-64 overflow-y-auto"></div>
+
+      <!-- Input -->
+      <div class="flex gap-2">
+        <input type="text" id="guessInput" placeholder="コードを入力..."
+          class="flex-1 bg-gray-700 border border-gray-600 rounded px-4 py-2 text-center text-xl font-mono tracking-widest focus:outline-none focus:border-blue-500"
+          aria-label="推測するコード">
+        <button id="btnGuess" class="bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded font-semibold transition" aria-label="推測を送信">推測</button>
+      </div>
+      <div id="inputError" class="text-red-400 text-xs mt-1 min-h-4"></div>
+    </div>
+
+    <!-- End screen -->
+    <div id="endScreen" class="hidden bg-gray-800 rounded-xl p-6 text-center mb-4">
+      <div class="text-4xl mb-2" id="endEmoji"></div>
+      <div class="text-xl font-bold mb-1" id="endTitle"></div>
+      <div class="text-gray-400 mb-1" id="endCode"></div>
+      <div class="text-sm text-gray-400 mb-4" id="endStats"></div>
+      <button id="btnPlayAgain" class="bg-blue-600 hover:bg-blue-700 px-6 py-2 rounded font-semibold transition mr-2" aria-label="もう一度">もう一度</button>
+      <button id="btnChangeDiff" class="bg-gray-600 hover:bg-gray-500 px-4 py-2 rounded transition" aria-label="難易度変更">難易度変更</button>
+    </div>
+
+    <!-- Best records -->
+    <div class="bg-gray-800 rounded-xl p-4">
+      <h3 class="font-semibold mb-2">最高記録（最少手数）</h3>
+      <div class="grid grid-cols-3 gap-2 text-sm text-center">
+        <div class="bg-gray-700 rounded p-2">
+          <div class="text-green-400">Easy</div>
+          <div class="font-bold" id="recEasy">-</div>
+        </div>
+        <div class="bg-gray-700 rounded p-2">
+          <div class="text-blue-400">Normal</div>
+          <div class="font-bold" id="recNormal">-</div>
+        </div>
+        <div class="bg-gray-700 rounded p-2">
+          <div class="text-red-400">Hard</div>
+          <div class="font-bold" id="recHard">-</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const STORAGE_KEY = 'mastermind24_records';
+const CONFIGS = {
+  easy:   { digits: 3, max: 5, repeat: false, maxTurns: 10, label: 'Easy (3桁 0〜5)' },
+  normal: { digits: 4, max: 9, repeat: false, maxTurns: 10, label: 'Normal (4桁 0〜9)' },
+  hard:   { digits: 5, max: 9, repeat: true,  maxTurns: 10, label: 'Hard (5桁 重複あり)' }
+};
+
+let secret = [];
+let config = null;
+let difficulty = '';
+let turns = 0;
+let records = { easy: null, normal: null, hard: null };
+let gameActive = false;
+
+function loadRecords() {
+  try {
+    const r = localStorage.getItem(STORAGE_KEY);
+    if (r) records = { ...records, ...JSON.parse(r) };
+  } catch(e) {}
+}
+
+function saveRecords() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(records)); } catch(e) {}
+}
+
+function generateSecret(cfg) {
+  const pool = [];
+  for (let i = 0; i <= cfg.max; i++) pool.push(i);
+  if (cfg.repeat) {
+    const arr = [];
+    for (let i = 0; i < cfg.digits; i++) arr.push(Math.floor(Math.random() * (cfg.max + 1)));
+    return arr;
+  } else {
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    return pool.slice(0, cfg.digits);
+  }
+}
+
+function evaluate(guess, secret) {
+  let black = 0, white = 0;
+  const secCount = {}, gCount = {};
+  for (let i = 0; i < guess.length; i++) {
+    if (guess[i] === secret[i]) {
+      black++;
+    } else {
+      secCount[secret[i]] = (secCount[secret[i]] || 0) + 1;
+      gCount[guess[i]] = (gCount[guess[i]] || 0) + 1;
+    }
+  }
+  for (const k in gCount) {
+    if (secCount[k]) white += Math.min(secCount[k], gCount[k]);
+  }
+  return { black, white };
+}
+
+function startGame(diff) {
+  difficulty = diff;
+  config = CONFIGS[diff];
+  secret = generateSecret(config);
+  turns = 0;
+  gameActive = true;
+  document.getElementById('setupScreen').classList.add('hidden');
+  document.getElementById('gameScreen').classList.remove('hidden');
+  document.getElementById('endScreen').classList.add('hidden');
+  document.getElementById('history').innerHTML = '';
+  document.getElementById('diffLabel').textContent = config.label;
+  document.getElementById('movesLeft').textContent = config.maxTurns;
+  document.getElementById('guessInput').value = '';
+  document.getElementById('inputError').textContent = '';
+  document.getElementById('guessInput').focus();
+  updateRecordDisplay();
+}
+
+function updateRecordDisplay() {
+  ['easy','normal','hard'].forEach(d => {
+    const el = document.getElementById('rec' + d.charAt(0).toUpperCase() + d.slice(1));
+    el.textContent = records[d] !== null ? records[d] + '手' : '-';
+  });
+}
+
+function makeGuess() {
+  if (!gameActive) return;
+  const val = document.getElementById('guessInput').value.trim();
+  const errEl = document.getElementById('inputError');
+  errEl.textContent = '';
+
+  if (!/^\d+$/.test(val) || val.length !== config.digits) {
+    errEl.textContent = `${config.digits}桁の数字を入力してください`;
+    return;
+  }
+  const digits = val.split('').map(Number);
+  const maxD = config.max;
+  if (digits.some(d => d > maxD)) {
+    errEl.textContent = `数字は0〜${maxD}の範囲で入力してください`;
+    return;
+  }
+  if (!config.repeat) {
+    const unique = new Set(digits);
+    if (unique.size !== digits.length) {
+      errEl.textContent = 'Easy/Normalは重複なしです';
+      return;
+    }
+  }
+
+  turns++;
+  const { black, white } = evaluate(digits, secret);
+  const movesLeft = config.maxTurns - turns;
+  document.getElementById('movesLeft').textContent = movesLeft;
+
+  const histEl = document.getElementById('history');
+  const row = document.createElement('div');
+  row.className = 'flex items-center gap-3 bg-gray-700 rounded px-3 py-2';
+  const numStr = digits.join(' ');
+  const feedback = '●'.repeat(black) + '○'.repeat(white) || '×';
+  row.innerHTML = `
+    <span class="text-gray-400 text-xs w-4">${turns}</span>
+    <span class="font-mono text-lg tracking-widest text-white">${numStr}</span>
+    <span class="flex-1"></span>
+    <span class="font-bold ${black === config.digits ? 'text-green-400' : 'text-yellow-300'} tracking-wider">${feedback}</span>
+    <span class="text-gray-400 text-xs">${black}●${white}○</span>
+  `;
+  histEl.appendChild(row);
+  histEl.scrollTop = histEl.scrollHeight;
+  document.getElementById('guessInput').value = '';
+  document.getElementById('guessInput').focus();
+
+  if (black === config.digits) {
+    gameActive = false;
+    if (records[difficulty] === null || turns < records[difficulty]) {
+      records[difficulty] = turns;
+      saveRecords();
+    }
+    showEnd(true, turns);
+  } else if (movesLeft <= 0) {
+    gameActive = false;
+    showEnd(false, turns);
+  }
+}
+
+function showEnd(won, usedTurns) {
+  document.getElementById('endScreen').classList.remove('hidden');
+  document.getElementById('endEmoji').textContent = won ? '🎉' : '💀';
+  const title = document.getElementById('endTitle');
+  title.textContent = won ? '解読成功！' : 'ゲームオーバー';
+  title.className = `text-xl font-bold mb-1 ${won ? 'text-green-400' : 'text-red-400'}`;
+  document.getElementById('endCode').textContent = `コード: ${secret.join(' ')}`;
+  document.getElementById('endStats').textContent = won ? `${usedTurns}手で解読！` : `${config.maxTurns}手では解読できませんでした`;
+  updateRecordDisplay();
+}
+
+document.querySelectorAll('.diff-btn').forEach(btn => {
+  btn.addEventListener('click', () => startGame(btn.dataset.diff));
+});
+document.getElementById('btnGuess').addEventListener('click', makeGuess);
+document.getElementById('guessInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter') makeGuess();
+});
+document.getElementById('btnPlayAgain').addEventListener('click', () => startGame(difficulty));
+document.getElementById('btnChangeDiff').addEventListener('click', () => {
+  document.getElementById('gameScreen').classList.add('hidden');
+  document.getElementById('setupScreen').classList.remove('hidden');
+});
+
+loadRecords();
+updateRecordDisplay();
+</script>
+</body>
+</html>
